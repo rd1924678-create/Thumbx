@@ -12,34 +12,69 @@ function Refresh-EnvPath {
     $env:Path = "$machinePath;$userPath"
 }
 
-function Ensure-WingetPackage {
-    param(
-        [string]$CmdName,
-        [string]$WingetId,
-        [string]$DisplayName
-    )
-    if (Get-Command $CmdName -ErrorAction SilentlyContinue) {
-        Write-Host "[OK] $DisplayName is already installed." -ForegroundColor Green
-        return
+function Get-RealPython {
+    foreach ($candidate in @(
+        "python",
+        "py",
+        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
+        "$env:ProgramFiles\Python312\python.exe"
+    )) {
+        try {
+            if ($candidate -eq "py") {
+                $out = & py -3 -c "import sys; print(sys.executable)" 2>$null
+                if ($LASTEXITCODE -eq 0 -and $out) { return $out.Trim() }
+            } else {
+                $out = & $candidate -c "import sys; print(sys.executable)" 2>$null
+                if ($LASTEXITCODE -eq 0 -and $out) { return $out.Trim() }
+            }
+        } catch {}
     }
+    return $null
+}
+
+function Ensure-Winget {
     if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Write-Host "[ERROR] $DisplayName is missing and winget is unavailable. Please install $DisplayName manually." -ForegroundColor Red
+        Write-Host "[ERROR] winget is unavailable. Please install Git, Python 3.12, and Node.js manually." -ForegroundColor Red
         exit 1
-    }
-    Write-Host "[INSTALLING] $DisplayName via winget..." -ForegroundColor Yellow
-    winget install --id $WingetId -e --source winget --accept-package-agreements --accept-source-agreements --silent
-    Refresh-EnvPath
-    if (-not (Get-Command $CmdName -ErrorAction SilentlyContinue)) {
-        Write-Host "[WARN] $DisplayName installed. If not detected yet, reopen PowerShell and re-run." -ForegroundColor Yellow
     }
 }
 
-# 1. Ensure Git, Python 3, and Node.js LTS are installed
-Ensure-WingetPackage -CmdName "git" -WingetId "Git.Git" -DisplayName "Git"
-Ensure-WingetPackage -CmdName "python" -WingetId "Python.Python.3.12" -DisplayName "Python 3.12"
-Ensure-WingetPackage -CmdName "npm" -WingetId "OpenJS.NodeJS.LTS" -DisplayName "Node.js LTS"
+# 1. Ensure Git
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    Write-Host "[OK] Git is already installed." -ForegroundColor Green
+} else {
+    Ensure-Winget
+    Write-Host "[INSTALLING] Git via winget..." -ForegroundColor Yellow
+    winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements
+    Refresh-EnvPath
+}
 
-# 2. Clone or update ThumbX on Desktop
+# 2. Ensure Real Python (skips fake Windows Store alias)
+$pyExe = Get-RealPython
+if (-not $pyExe) {
+    Ensure-Winget
+    Write-Host "[INSTALLING] Python 3.12 via winget..." -ForegroundColor Yellow
+    winget install --id Python.Python.3.12 -e --source winget --accept-package-agreements --accept-source-agreements
+    Refresh-EnvPath
+    $pyExe = Get-RealPython
+    if (-not $pyExe) {
+        Write-Host "[ERROR] Python 3.12 installed but not yet on PATH. Close PowerShell, open a new one, and re-run." -ForegroundColor Red
+        exit 1
+    }
+}
+Write-Host "[OK] Using Python: $pyExe" -ForegroundColor Green
+
+# 3. Ensure Node.js
+if (Get-Command npm -ErrorAction SilentlyContinue) {
+    Write-Host "[OK] Node.js / npm is already installed." -ForegroundColor Green
+} else {
+    Ensure-Winget
+    Write-Host "[INSTALLING] Node.js LTS via winget..." -ForegroundColor Yellow
+    winget install --id OpenJS.NodeJS.LTS -e --source winget --accept-package-agreements --accept-source-agreements
+    Refresh-EnvPath
+}
+
+# 4. Clone or update ThumbX on Desktop
 if (Test-Path $TargetDir) {
     Write-Host "Updating existing ThumbX folder at $TargetDir..." -ForegroundColor Yellow
     Set-Location $TargetDir
@@ -50,15 +85,15 @@ if (Test-Path $TargetDir) {
     Set-Location $TargetDir
 }
 
-# 3. Install Python & Frontend dependencies
+# 5. Install Python & Frontend dependencies
 Write-Host "Installing Python dependencies..." -ForegroundColor Cyan
-python -m pip install -r backend\requirements.txt
+& $pyExe -m pip install -r backend\requirements.txt
 
 Write-Host "Installing Frontend dependencies..." -ForegroundColor Cyan
 Push-Location frontend
 npm install
 Pop-Location
 
-# 4. Launch ThumbX Desktop App
+# 6. Launch ThumbX Desktop App
 Write-Host "Launching ThumbX..." -ForegroundColor Green
 Start-Process -FilePath "cmd.exe" -ArgumentList "/c start.bat" -WorkingDirectory $TargetDir
