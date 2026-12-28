@@ -21,7 +21,7 @@ _REMBG_SESSION = None
 def get_rembg_session():
     global _REMBG_SESSION
     if _REMBG_SESSION is None:
-        _REMBG_SESSION = new_session("u2net_human_seg")
+        _REMBG_SESSION = new_session("birefnet-portrait")
     return _REMBG_SESSION
 
 
@@ -90,48 +90,11 @@ def color_grade(
 
 
 def cutout_hero_image(img_bytes: bytes) -> Image.Image:
-    """Remove background cleanly using u2net_human_seg + sky-fringe cleanup so hair edges are crisp."""
+    """Remove background cleanly using BiRefNet-Portrait for studio-grade hair and edge preservation."""
     raw = Image.open(io.BytesIO(img_bytes)).convert("RGBA")
-
-    # Pad top slightly with reflected/edge pixels if hair touches top edge so segmentation sees full head boundary
-    pad_top = 48
-    padded = Image.new("RGBA", (raw.width, raw.height + pad_top), (135, 175, 220, 255))
-    padded.paste(raw, (0, pad_top))
-
-    cutout_padded = remove(padded, session=get_rembg_session(), alpha_matting=False)
-    cutout = cutout_padded.crop((0, pad_top, raw.width, raw.height + pad_top))
-
-    # Trim transparent margins
+    cutout = remove(raw, session=get_rembg_session())
     bbox = cutout.getbbox()
-    if bbox:
-        cutout = cutout.crop(bbox)
-
-    arr = np.array(cutout, dtype=np.float32)
-    r, g, b, a = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3]
-
-    # Remove any trapped bright blue/white sky pixels inside upper wispy hair (never touch warm skin where r > b + 6)
-    h_cut = arr.shape[0]
-    upper_zone = np.zeros_like(a, dtype=bool)
-    upper_zone[: int(h_cut * 0.25), :] = True
-
-    luma = 0.299 * r + 0.587 * g + 0.114 * b
-    sky_blue = (b > r + 8) & (luma > 120)
-    bright_white_sky = (luma > 210) & (b >= r - 4)
-    trapped_sky = upper_zone & (sky_blue | bright_white_sky)
-    a[trapped_sky] = 0.0
-
-    # Hard-cut weak semi-transparent fringe so no faint outer ring survives
-    a[a < 140] = 0.0
-
-    arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3] = r, g, b, a
-    cleaned = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
-
-    # Erode alpha by ~2px (MinFilter 5) to erase any 1-2px outer halo line, then feather softly
-    alpha_eroded = cleaned.split()[3].filter(ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(0.8))
-    cleaned.putalpha(alpha_eroded)
-
-    bbox2 = cleaned.getbbox()
-    return cleaned.crop(bbox2) if bbox2 else cleaned
+    return cutout.crop(bbox) if bbox else cutout
 
 
 def add_drop_shadow(rgba_img: Image.Image, offset=(0, 14), blur_radius=26, opacity=0.50) -> Image.Image:
