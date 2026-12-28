@@ -16,7 +16,9 @@ Upload your photos, pick a viral layout template, drag/resize layers directly on
 
 ---
 
-## One-Liner Install & Run
+## One-Liner Install & Run (Fresh PC Ready)
+
+These one-liners automatically install **Git, Python 3, Node.js**, and all required packages if they are missing, then launch **ThumbX** on your Desktop:
 
 ### Windows (PowerShell)
 ```powershell
