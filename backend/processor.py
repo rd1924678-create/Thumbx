@@ -120,20 +120,15 @@ def cutout_hero_image(img_bytes: bytes) -> Image.Image:
     trapped_sky = upper_zone & (sky_blue | bright_white_sky)
     a[trapped_sky] = 0.0
 
-    # Clean faint outer halo & semi-transparent edge pixels
-    a[a < 90] = 0.0
-    edge = (a > 0) & (a < 210) & (luma > 155)
-    a[edge] *= 0.20
-    r[edge] *= 0.50
-    g[edge] *= 0.50
-    b[edge] *= 0.50
+    # Hard-cut weak semi-transparent fringe so no faint outer ring survives
+    a[a < 140] = 0.0
 
     arr[:, :, 0], arr[:, :, 1], arr[:, :, 2], arr[:, :, 3] = r, g, b, a
     cleaned = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
 
-    # Smooth alpha slightly (1px) for clean anti-aliased hair edges
-    alpha_clean = cleaned.split()[3].filter(ImageFilter.GaussianBlur(0.6))
-    cleaned.putalpha(alpha_clean)
+    # Erode alpha by ~2px (MinFilter 5) to erase any 1-2px outer halo line, then feather softly
+    alpha_eroded = cleaned.split()[3].filter(ImageFilter.MinFilter(5)).filter(ImageFilter.GaussianBlur(0.8))
+    cleaned.putalpha(alpha_eroded)
 
     bbox2 = cleaned.getbbox()
     return cleaned.crop(bbox2) if bbox2 else cleaned
